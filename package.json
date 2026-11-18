@@ -1,0 +1,28 @@
+{
+  "name": "@ibortransporte/trip-fuel-api",
+  "private": true,
+  "scripts": {
+    "start": "node dist/index.js",
+    "dev": "node --watch -r ts-node/register src/index.ts",
+    "build": "tsc",
+    "lint": "eslint ./src && tsc --noemit",
+    "format": "prettier --write \"./src/**/*.ts\""
+  },
+  "dependencies": {
+    "date-fns": "^4.1.0",
+    "dotenv": "^17.4.2",
+    "mssql": "^12.4.0",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/express": "^5.0.6",
+    "@types/mssql": "^12.3.0",
+    "@types/node": "^25.6.0",
+    "eslint": "^10.2.1",
+    "prettier": "^3.8.3",
+    "ts-node": "^10.9.2",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.59.0"
+  }
+}
