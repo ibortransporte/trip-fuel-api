@@ -6,7 +6,8 @@
     "dev": "node --watch -r ts-node/register src/index.ts",
     "build": "tsc",
     "lint": "eslint ./src && tsc --noemit",
-    "format": "prettier --write \"./src/**/*.ts\""
+    "format": "prettier --write \"./src/**/*.ts\"",
+    "desfazer": "ts-node --transpile-only src/scripts/desfazer.ts"
   },
   "dependencies": {
     "date-fns": "^4.1.0",

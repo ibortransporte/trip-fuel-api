@@ -8,9 +8,32 @@ import { getSqlServerClient, mssql } from '../utils/sqlServer';
 export const DB_SCHEMA = 'trip_fuel';
 
 /** one value per loop executor registered in index.ts */
-export type SyncJobType = never;
+export type SyncJobType = 'vinculo-abastecimento';
 
 // ----------------------------------------------------------------------
+
+/**
+ * Whether a job may run (INTEGRATION.trip_fuel.bot_controle), the switch a
+ * person turns off with SQL. Without the row the job runs.
+ */
+export const isJobAtivo = async (job: SyncJobType): Promise<boolean> => {
+  try {
+    const client = await getSqlServerClient();
+    const request = client.request();
+    request.input('job', mssql.VarChar(64), job);
+
+    const result = await request.query<{ ativo: boolean }>(`
+      SELECT ativo FROM INTEGRATION.${DB_SCHEMA}.bot_controle WHERE job = @job
+    `);
+    return result.recordset[0]?.ativo ?? true;
+  } catch (error) {
+    throw new FluxuError({
+      status: 500,
+      message: '(isJobAtivo) Could not read the bot switch.',
+      error,
+    });
+  }
+};
 
 /** Records how each execution went. Old rows (> 60 days) are cleaned up. */
 export const saveSyncJobs = async (

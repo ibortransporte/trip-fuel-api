@@ -1,4 +1,5 @@
 import { ENV } from './env';
+import { syncVinculoAbastecimento } from './services/vinculo';
 import { createLoopExecutor } from './utils/loopExecutor';
 
 // ----------------------------------------------------------------------
@@ -20,7 +21,14 @@ console.info(`[Fluxu] DRY RUN: ${ENV.BOT_DRY_RUN}`);
 
 // one executor per job (createLoopExecutor): runs never overlap, errors are
 // logged by the executor
-const executors: ReturnType<typeof createLoopExecutor>[] = [];
+const executors: ReturnType<typeof createLoopExecutor>[] = [
+  createLoopExecutor({
+    id: 'vinculo-abastecimento',
+    fn: syncVinculoAbastecimento,
+    timeoutMs: 30 * 60_000,
+    intervalMs: 15 * 60_000,
+  }),
+];
 
 // ----------------------------------------------------------------------
 
