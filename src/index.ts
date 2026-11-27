@@ -1,4 +1,5 @@
 import { ENV } from './env';
+import { syncVinculoArla } from './services/arla';
 import { syncVinculoAbastecimento } from './services/vinculo';
 import { createLoopExecutor } from './utils/loopExecutor';
 
@@ -25,6 +26,12 @@ const executors: ReturnType<typeof createLoopExecutor>[] = [
   createLoopExecutor({
     id: 'vinculo-abastecimento',
     fn: syncVinculoAbastecimento,
+    timeoutMs: 30 * 60_000,
+    intervalMs: 15 * 60_000,
+  }),
+  createLoopExecutor({
+    id: 'vinculo-arla',
+    fn: syncVinculoArla,
     timeoutMs: 30 * 60_000,
     intervalMs: 15 * 60_000,
   }),

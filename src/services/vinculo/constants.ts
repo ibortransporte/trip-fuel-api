@@ -30,6 +30,16 @@ export const JANELA_MAX_DIAS = 30;
 /** `AbaPosto.citempos` do diesel. ARLA (22) tem fluxo próprio na tela. */
 export const CITEMPOS_DIESEL = '21';
 
+/** `AbaPosto.citempos` do ARLA ("Lançar ARLA Em Viagem"; ver services/arla). */
+export const CITEMPOS_ARLA = '22';
+
+/**
+ * Primeiro `desppos.numdespp` de ARLA na viagem; os seguintes são 52, 53...
+ * A numeração conta só os ARLA do `desppos`, não o `abastec.numaba` (há
+ * viagens com abastec 52 e ARLA 51 e 52; histórico de out-nov/2026).
+ */
+export const NUMDESPP_ARLA_INICIAL = 51;
+
 /**
  * `ViagemAbastecDetalhes.PendenciaConfirmada` da linha do abastecimento: 1
  * quando a diferença de litros está dentro da tolerância (ver

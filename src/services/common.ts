@@ -8,7 +8,7 @@ import { getSqlServerClient, mssql } from '../utils/sqlServer';
 export const DB_SCHEMA = 'trip_fuel';
 
 /** one value per loop executor registered in index.ts */
-export type SyncJobType = 'vinculo-abastecimento';
+export type SyncJobType = 'vinculo-abastecimento' | 'vinculo-arla';
 
 // ----------------------------------------------------------------------
 
