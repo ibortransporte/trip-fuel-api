@@ -10,6 +10,7 @@ import {
   CITEMPOS_DIESEL,
   DIAS_ANTES_INICIO,
   JANELA_MAX_DIAS,
+  LIMITE_LITROS_ARLA,
   QUERY_TIMEOUT_MS,
 } from '../vinculo/constants';
 
@@ -18,11 +19,17 @@ import {
 // grava só uma linha no `desppos` (capturas SRU3B20/000464 e SQV6E96/000467,
 // 26/11/2026, em docs/mapeamento-vinculo-abastecimento.md). Sem trava na
 // tela; a regra do Carlos para o bot é odômetro crescente e sem valor absurdo.
-// Sem limite definido para "absurdo", o bot exige o diesel da mesma parada
-// (mesmo odômetro) já vinculado: fora disso, exceção.
+// Viagem (reunião de 26/11, confirmada por ele em 16/12): a do diesel da mesma
+// parada (mesmo odômetro); sem diesel na parada, a última viagem que começou
+// antes do abastecimento, mesmo já encerrada (entre duas viagens, vai para a
+// anterior; Carlos, 16/12). No histórico, ARLA numa viagem diferente da do diesel da
+// parada é erro de lançamento (Carlos, 16/12).
 // ----------------------------------------------------------------------
 
-/** ARLA ainda sem despesa, na viagem aberta mais antiga da placa. */
+/** De onde veio a viagem do ARLA. */
+export type OrigemViagemArla = 'diesel' | 'periodo' | 'aberta';
+
+/** ARLA ainda sem despesa de uma placa com viagem aberta. */
 export type Arla = {
   idAbaposto: number;
   viagemId: number;
@@ -33,6 +40,12 @@ export type Arla = {
   litros: number;
   odometro: number | null;
   valor: number | null;
+  /**
+   * diesel: a viagem do diesel da mesma parada; periodo: a última viagem que
+   * começou antes do abastecimento; aberta: nenhuma das duas, ficou a viagem
+   * aberta mais antiga da placa só para registro (o ARLA não é vinculado)
+   */
+  origemViagem: OrigemViagemArla;
   /** odômetro do último abastecimento já vinculado da placa antes deste */
   ultimoOdometro: number | null;
   /** diesel da placa com o mesmo odômetro (a mesma parada) */
@@ -50,8 +63,10 @@ export type DecisaoArla = 'vincular' | 'excecao' | 'aguardando';
 export type MotivoArla =
   | 'sem_odometro'
   | 'sem_valor'
-  | 'sem_diesel_mesma_parada'
+  | 'litros_acima'
   | 'diesel_pendente'
+  | 'sem_viagem_diesel'
+  | 'sem_viagem_periodo'
   | 'odometro_menor'
   | 'varios_arla';
 
@@ -66,9 +81,12 @@ export type VinculoArla = {
 // ----------------------------------------------------------------------
 
 /**
- * ARLA sem despesa das placas com viagem aberta. Cada ARLA vai para a viagem
- * aberta mais antiga da placa, a mesma regra do diesel, com a mesma janela
- * de busca (DIAS_ANTES_INICIO, JANELA_MAX_DIAS).
+ * ARLA sem despesa das placas com viagem aberta, na mesma janela de busca do
+ * diesel (a partir da viagem aberta mais antiga: DIAS_ANTES_INICIO,
+ * JANELA_MAX_DIAS). A viagem de cada ARLA é a do diesel da mesma parada (o
+ * mais próximo no tempo, já com despesa); sem ele, a última viagem não
+ * cancelada que começou antes do abastecimento (Viagens.InicioViagem), mesmo
+ * já encerrada; sem as duas, a aberta mais antiga, só para registro.
  *
  * As buscas no `abastec`/`desppos` vão pela placa: as duas não têm índice em
  * `id_abaposto`.
@@ -92,9 +110,14 @@ export const getArlas = async (): Promise<Arla[]> => {
       )
       SELECT
         a.id_abaposto          AS idAbaposto,
-        t.viagemId             AS viagemId,
+        COALESCE(vd.viagemId, vp.viagemId, t.viagemId) AS viagemId,
         RTRIM(t.placa)         AS placa,
-        t.numviag              AS numviag,
+        COALESCE(vd.numviag, vp.numviag, t.numviag) AS numviag,
+        CASE
+          WHEN vd.viagemId IS NOT NULL THEN 'diesel'
+          WHEN vp.viagemId IS NOT NULL THEN 'periodo'
+          ELSE 'aberta'
+        END                    AS origemViagem,
         a.dataHora             AS dataHora,
         a.codposto             AS codposto,
         a.litros               AS litros,
@@ -152,6 +175,24 @@ export const getArlas = async (): Promise<Arla[]> => {
           AND (d.dataHora <= a.dataHora OR d.odometro = a.odometro)
           AND EXISTS (SELECT 1 FROM FROTA.dbo.desppos x WHERE x.placa = d.placa AND x.id_abaposto = d.id_abaposto)
       ) base
+      OUTER APPLY (
+        SELECT TOP 1 v.viagemId, v.numviag
+        FROM FROTA.dbo.AbaPosto d
+        JOIN FROTA.dbo.desppos x ON x.placa = d.placa AND x.id_abaposto = d.id_abaposto
+        JOIN FROTA.dbo.viagem v ON v.placa = x.placa AND v.numviag = x.numviag
+        WHERE d.placa = a.placa AND d.citempos = @diesel AND d.odometro = a.odometro
+          AND d.dataHora >= DATEADD(DAY, -@janelaMax, a.dataHora)
+          AND v.viagemId IS NOT NULL
+        ORDER BY ABS(DATEDIFF(MINUTE, d.dataHora, a.dataHora))
+      ) vd
+      OUTER APPLY (
+        SELECT TOP 1 v.viagemId, v.numviag
+        FROM FROTA.dbo.viagem v
+        JOIN GEOPROCESSAMENTO.dbo.Viagens g ON g.ViagemId = v.viagemId
+        WHERE v.placa = a.placa AND ISNULL(g.isCancelado, 0) = 0
+          AND g.InicioViagem <= a.dataHora
+        ORDER BY g.InicioViagem DESC, g.ViagemId DESC
+      ) vp
       WHERE t.ordem = 1
         AND a.citempos = @arla
         AND NOT EXISTS (SELECT 1 FROM FROTA.dbo.desppos x WHERE x.placa = a.placa AND x.id_abaposto = a.id_abaposto)
@@ -182,9 +223,11 @@ const getPercentual = (a: Arla): number | null =>
   a.litrosDiesel ? (a.litros / a.litrosDiesel) * 100 : null;
 
 /**
- * Decide cada ARLA. O bot lança o ARLA depois do diesel da mesma parada:
- * assim o diesel entra na base do percentual, e o mesmo odômetro garante que
- * o odômetro do ARLA não é absurdo.
+ * Decide cada ARLA. Com diesel na mesma parada, o bot espera o diesel ter
+ * despesa e lança o ARLA na viagem dele (o diesel entra na base do
+ * percentual). Sem diesel na parada, vai para a última viagem que começou
+ * antes do abastecimento.
+ * Viagem encerrada também recebe: a tela não trava (Carlos, 16/12).
  */
 export const decidirArlas = (arlas: Arla[]): VinculoArla[] =>
   arlas.map((arla) => {
@@ -200,12 +243,18 @@ export const decidirArlas = (arlas: Arla[]): VinculoArla[] =>
 
     if (arla.odometro === null) return decidir('excecao', 'sem_odometro');
     if (!arla.valor || arla.valor <= 0) return decidir('excecao', 'sem_valor');
-    if (arla.outrosArla > 0) return decidir('excecao', 'varios_arla');
-    if (arla.dieselMesmaParada === 0) {
-      return decidir('excecao', 'sem_diesel_mesma_parada');
+    if (arla.litros > LIMITE_LITROS_ARLA) {
+      return decidir('excecao', 'litros_acima');
     }
+    if (arla.outrosArla > 0) return decidir('excecao', 'varios_arla');
     if (arla.dieselVinculado < arla.dieselMesmaParada) {
       return decidir('aguardando', 'diesel_pendente');
+    }
+    if (arla.dieselMesmaParada > 0 && arla.origemViagem !== 'diesel') {
+      return decidir('excecao', 'sem_viagem_diesel');
+    }
+    if (arla.origemViagem === 'aberta') {
+      return decidir('excecao', 'sem_viagem_periodo');
     }
     if (arla.ultimoOdometro !== null && arla.odometro < arla.ultimoOdometro) {
       return decidir('excecao', 'odometro_menor');

@@ -40,7 +40,8 @@ export type PlanoArla = {
     horadespp: string;
     id_abaposto: number;
     diftelemetria: boolean;
-    percentualArlaDiesel: number;
+    /** vazio sem diesel vinculado desde o ARLA anterior (a tela também deixa) */
+    percentualArlaDiesel: number | null;
   };
 };
 
@@ -98,7 +99,6 @@ const montarPlanoArla = (
 ): { plano: PlanoArla } | { erro: string } => {
   if (c.odometro === null) return { erro: 'abastecimento sem odômetro' };
   if (!c.valor) return { erro: 'abastecimento sem valor' };
-  if (v.percentual === null) return { erro: 'sem diesel para o percentual' };
 
   const numero = Math.max(NUMDESPP_ARLA_INICIAL, (c.maxNumero ?? 0) + 1);
   if (numero > 99) return { erro: 'viagem sem número de ARLA livre' };
@@ -131,7 +131,7 @@ const montarPlanoArla = (
 
 /**
  * Grava o ARLA numa transação: relê com trava se a liberação continua de pé,
- * se a viagem continua aberta, se o abastecimento não mudou e continua sem
+ * se a viagem continua existindo, se o abastecimento não mudou e continua sem
  * despesa e se o número está livre (o operador pode ter lançado no meio).
  * Qualquer divergência desfaz tudo. O plano gravado fica em
  * `arla_liberado.plano`, para conferir e desfazer.
@@ -179,9 +179,9 @@ export const gravarArla = async (plano: PlanoArla): Promise<void> => {
         RAISERROR('liberação cancelada', 16, 1);
       IF NOT EXISTS (
         SELECT 1 FROM FROTA.dbo.viagem WITH (UPDLOCK, HOLDLOCK)
-        WHERE viagemId = @viagem AND placa = @placa AND numviag = @numviag AND sitviag = 'A'
+        WHERE viagemId = @viagem AND placa = @placa AND numviag = @numviag
       )
-        RAISERROR('viagem não está mais aberta', 16, 1);
+        RAISERROR('viagem não encontrada', 16, 1);
       IF NOT EXISTS (
         SELECT 1 FROM FROTA.dbo.AbaPosto WITH (UPDLOCK, HOLDLOCK)
         WHERE placa = @placa AND id_abaposto = @aba AND citempos = @citempos
@@ -300,7 +300,7 @@ export const processarArlasLiberados = async (
         await marcarLiberacao(
           idAbaposto,
           'recusado',
-          'O ARLA não está mais sem despesa numa viagem aberta (lançado ou viagem encerrada).',
+          'O ARLA não está mais sem despesa (lançado) ou a placa não tem mais viagem aberta.',
         );
         contagem.recusados++;
         continue;

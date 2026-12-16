@@ -15,9 +15,14 @@ GO
 --                                        odometer) has no expense yet
 --   excecao     sem_odometro             fueling without odometer
 --               sem_valor                fueling without value
+--               litros_acima             above LIMITE_LITROS_ARLA (100 L)
 --               varios_arla              another ARLA without expense at the
 --                                        same odometer (duplicate sale?)
---               sem_diesel_mesma_parada  no diesel at the same odometer
+--               sem_viagem_diesel        the diesel of the same stop has
+--                                        an expense, but its trip was not
+--                                        found
+--               sem_viagem_periodo       no diesel at the same stop and no
+--                                        trip started before the fueling
 --               odometro_menor           odometer below the last linked
 --                                        fueling of the plate
 CREATE TABLE INTEGRATION.trip_fuel.vinculo_arla (
