@@ -292,38 +292,6 @@ export const montarPlano = (
 
 // ----------------------------------------------------------------------
 
-/** Colunas do previsto copiadas quando a tela o recria (sem a identidade). */
-const COLUNAS_PREVISTO = [
-  'PostoId',
-  'ViagemId',
-  'NomePosto',
-  'Placa',
-  'Ativo',
-  'ValorFixoAbastecimento',
-  'PontoProximo',
-  'ConsumoLtsAteproxPonto',
-  'InicioProxPontoConsumoCombustivel',
-  'VolumeTanqueTotal',
-  'VolumeTanqueEntradaViagem',
-  'CalcLitroPrevisto',
-  'KmAteProxPonto',
-  'InicioProxPontoKmDistancia',
-  'TipoCombustivel',
-  'TipoAbastecimento',
-  'FaixaRotaId',
-  'PrevKmUltimoAbastecimento',
-  'PrevConsumoUltimoAbastecimento',
-  'Justificativa',
-  'SequenciaAbastec',
-  'JustificativaOperacional',
-  'JustificativaSupervisor',
-  'CalcLitroAjustado',
-  'AbastecStatusCodigo',
-  'AbastecStatusDescricao',
-  'OdometroPrevisto',
-  'ConvenioId',
-];
-
 /**
  * Grava um vínculo no legado, numa transação que cobre FROTA e
  * GEOPROCESSAMENTO e registra tudo em trip_fuel.lancamento. Antes de gravar,
@@ -332,10 +300,11 @@ const COLUNAS_PREVISTO = [
  * número da despesa está livre: o operador pode ter vinculado no meio.
  * Qualquer divergência desfaz tudo.
  *
- * Os próximos previstos pendentes da viagem são apagados e recriados com o
- * odômetro deslocado, como a tela fez na TKQ1A38/263 (com um só previsto
- * seguinte; com mais de um, não verificado). Uma liberação de um deles fica
- * recusada: o id mudou e o odômetro também, então alguém libera de novo.
+ * O odômetro dos próximos previstos pendentes da viagem é deslocado pela
+ * diferença do vínculo com UPDATE, mantendo o id. A tela às vezes apaga e
+ * recria o previsto com outro id (TKQ1A38/263) e às vezes não (RUV0G42/598);
+ * o bot só atualiza, para não precisar de DELETE na tabela. As liberações dos
+ * próximos continuam valendo: o bot reconfere a decisão antes de gravar.
  *
  * Devolve o id do lançamento.
  */
@@ -472,51 +441,23 @@ export const gravarVinculo = async (plano: PlanoGravacao): Promise<number> => {
       SELECT id AS detalheId FROM @detalhe;
     `);
 
-    // 4. recria os próximos previstos pendentes com o odômetro deslocado
-    const colunas = COLUNAS_PREVISTO.join(', ');
-    const copia = COLUNAS_PREVISTO.map((c) =>
-      c === 'OdometroPrevisto' ? 'OdometroPrevisto + @difKm' : c,
-    ).join(', ');
+    // 4. desloca o odômetro dos próximos previstos pendentes, no lugar (mesmo
+    // id). Registra no formato antigo/novo que o desfazer lê (antigo = novo).
     const recriados = await request.query<{
       antigo: number;
       novo: number;
       odometro: number | null;
     }>(`
-      DECLARE @recriados TABLE (antigo INT, novo INT, odometro INT);
-      DECLARE @novo TABLE (id INT);
-      DECLARE @antigo INT;
-      DECLARE proximos CURSOR LOCAL FAST_FORWARD FOR
-        SELECT ViagemAbastecimentoId
-        FROM GEOPROCESSAMENTO.dbo.ViagemAbastecimentos WITH (UPDLOCK, HOLDLOCK)
+      DECLARE @corrigidos TABLE (antigo INT, novo INT, odometro INT);
+      IF @difKm <> 0
+        UPDATE GEOPROCESSAMENTO.dbo.ViagemAbastecimentos
+        SET OdometroPrevisto = OdometroPrevisto + @difKm
+        OUTPUT INSERTED.ViagemAbastecimentoId, INSERTED.ViagemAbastecimentoId, INSERTED.OdometroPrevisto
+        INTO @corrigidos
         WHERE ViagemId = @viagem AND AbastecStatusCodigo = 0 AND Ativo = 1
-          AND SequenciaAbastec > @seq
-        ORDER BY SequenciaAbastec;
-      OPEN proximos;
-      FETCH NEXT FROM proximos INTO @antigo;
-      WHILE @@FETCH_STATUS = 0
-      BEGIN
-        DELETE FROM @novo;
-        INSERT INTO GEOPROCESSAMENTO.dbo.ViagemAbastecimentos (${colunas})
-        OUTPUT INSERTED.ViagemAbastecimentoId INTO @novo
-        SELECT ${copia} FROM GEOPROCESSAMENTO.dbo.ViagemAbastecimentos
-        WHERE ViagemAbastecimentoId = @antigo;
-        DELETE FROM GEOPROCESSAMENTO.dbo.ViagemAbastecimentos WHERE ViagemAbastecimentoId = @antigo;
-        INSERT INTO @recriados
-        SELECT @antigo, n.id, v.OdometroPrevisto
-        FROM @novo n JOIN GEOPROCESSAMENTO.dbo.ViagemAbastecimentos v ON v.ViagemAbastecimentoId = n.id;
-        FETCH NEXT FROM proximos INTO @antigo;
-      END
-      CLOSE proximos;
-      DEALLOCATE proximos;
+          AND SequenciaAbastec > @seq AND OdometroPrevisto IS NOT NULL;
 
-      UPDATE l
-      SET status = 'recusado', processado_em = GETDATE(),
-          erro = CONCAT('Previsto recriado pelo vínculo do ', @seq, 'º previsto da viagem, com o odômetro corrigido (novo id ', r.novo, '): liberar de novo.')
-      FROM INTEGRATION.${DB_SCHEMA}.vinculo_liberado l
-      JOIN @recriados r ON r.antigo = l.viagem_abastecimento_id
-      WHERE l.status = 'liberado';
-
-      SELECT antigo, novo, odometro FROM @recriados;
+      SELECT antigo, novo, odometro FROM @corrigidos;
     `);
 
     // 5. auditoria: o que foi gravado, para conferir e desfazer

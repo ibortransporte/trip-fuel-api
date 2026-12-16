@@ -43,7 +43,7 @@ const confirmar = process.argv.includes('--confirmar');
   );
   for (const r of lancamento.recriados) {
     console.log(
-      `  - mudar o odômetro previsto do ${r.novo} (era ${r.antigo} antes do bot) em ${plano.difKm > 0 ? '' : '+'}${-plano.difKm} km`,
+      `  - mudar o odômetro previsto do ${r.novo}${r.antigo !== r.novo ? ` (era ${r.antigo} antes do bot)` : ''} em ${plano.difKm > 0 ? '' : '+'}${-plano.difKm} km`,
     );
   }
 

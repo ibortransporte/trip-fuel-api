@@ -69,7 +69,7 @@ const motivoRecusa = (
   vinculo: Vinculo | undefined,
 ): string | null => {
   if (!vinculo) {
-    return 'O previsto não está mais pendente numa viagem aberta (vinculado, recriado ou viagem encerrada).';
+    return 'O previsto não está mais pendente numa viagem aberta (vinculado, apagado ou viagem encerrada).';
   }
   if (vinculo.decisao !== 'vincular') {
     return `A decisão do bot mudou para "${vinculo.decisao}"${vinculo.motivo ? ` (${vinculo.motivo})` : ''}.`;
@@ -82,8 +82,8 @@ const motivoRecusa = (
 
 /**
  * Grava os vínculos liberados que ainda batem com a decisão desta execução.
- * Um por viagem a cada execução: gravar um previsto recria os próximos da
- * viagem com outro id (gravarVinculo recusa as liberações deles).
+ * Um por viagem a cada execução: gravar um previsto desloca o odômetro dos
+ * próximos da viagem, e a decisão deles é refeita na execução seguinte.
  *
  * Só grava na ordem da viagem: com um previsto anterior pendente, a liberação
  * espera. Gravar fora de ordem deslocaria o odômetro dos próximos duas vezes.
