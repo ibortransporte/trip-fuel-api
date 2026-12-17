@@ -442,7 +442,19 @@ export const decidirVinculos = (
 
 // ----------------------------------------------------------------------
 
-/** 21 parameters per row: 80 rows stay below the 2100 limit of a request */
+/**
+ * Os abastecimentos que o operador pode escolher ao liberar a exceção de
+ * vários candidatos: os do posto previsto dentro da tolerância de km. Vazio
+ * nas outras decisões (nelas só o indicado pode ser liberado).
+ */
+export const getOpcoes = (v: Vinculo): Detalhe['abastecimentos'] =>
+  v.motivo === 'varios_candidatos'
+    ? v.detalhe.abastecimentos.filter(
+        (a) => a.situacao === 'candidato' || a.situacao === 'indicado',
+      )
+    : [];
+
+/** 22 parameters per row: 80 rows stay below the 2100 limit of a request */
 const VINCULOS_POR_LOTE = 80;
 
 /**
@@ -491,11 +503,17 @@ export const saveVinculos = async (
           request.input(`${k}_abertas`, mssql.Int, p.viagensAbertas);
           request.input(`${k}_decisao`, mssql.VarChar(12), v.decisao);
           request.input(`${k}_motivo`, mssql.VarChar(30), v.motivo);
+          const opcoes = getOpcoes(v);
+          request.input(
+            `${k}_opcoes`,
+            mssql.NVarChar(mssql.MAX),
+            opcoes.length ? JSON.stringify(opcoes) : null,
+          );
           return `(@${k}_va, @${k}_viagem, @${k}_placa, @${k}_numviag, @${k}_seq,
             @${k}_posto, @${k}_nomePosto, @${k}_lPrev, @${k}_oPrev, @${k}_oAjust,
             @${k}_aba, @${k}_data, @${k}_postoReal, @${k}_lReal, @${k}_oReal,
             @${k}_difKm, @${k}_difL, @${k}_cand, @${k}_abertas, @${k}_decisao,
-            @${k}_motivo)`;
+            @${k}_motivo, @${k}_opcoes)`;
         })
         .join(', ');
 
@@ -506,7 +524,7 @@ export const saveVinculos = async (
           posto_id, nome_posto, litros_previsto, odometro_previsto, odometro_ajustado,
           id_abaposto, data_abastecimento, posto_id_realizado, litros_realizado, odometro_realizado,
           dif_km, dif_litros, candidatos, viagens_abertas, decisao,
-          motivo
+          motivo, opcoes
         )
         ON target.viagem_abastecimento_id = src.viagem_abastecimento_id
         WHEN MATCHED THEN UPDATE SET
@@ -530,6 +548,7 @@ export const saveVinculos = async (
           viagens_abertas = src.viagens_abertas,
           decisao = src.decisao,
           motivo = src.motivo,
+          opcoes = src.opcoes,
           dry_run = @dryRun,
           verificado_em = GETDATE()
         WHEN NOT MATCHED THEN INSERT (
@@ -537,13 +556,13 @@ export const saveVinculos = async (
           posto_id, nome_posto, litros_previsto, odometro_previsto, odometro_ajustado,
           id_abaposto, data_abastecimento, posto_id_realizado, litros_realizado, odometro_realizado,
           dif_km, dif_litros, candidatos, viagens_abertas, decisao,
-          motivo, dry_run
+          motivo, opcoes, dry_run
         ) VALUES (
           src.viagem_abastecimento_id, src.viagem_id, src.placa, src.numviag, src.sequencia,
           src.posto_id, src.nome_posto, src.litros_previsto, src.odometro_previsto, src.odometro_ajustado,
           src.id_abaposto, src.data_abastecimento, src.posto_id_realizado, src.litros_realizado, src.odometro_realizado,
           src.dif_km, src.dif_litros, src.candidatos, src.viagens_abertas, src.decisao,
-          src.motivo, @dryRun
+          src.motivo, src.opcoes, @dryRun
         );
       `);
     }

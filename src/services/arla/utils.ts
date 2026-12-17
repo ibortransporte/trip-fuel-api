@@ -228,6 +228,11 @@ const getPercentual = (a: Arla): number | null =>
  * percentual). Sem diesel na parada, vai para a última viagem que começou
  * antes do abastecimento.
  * Viagem encerrada também recebe: a tela não trava (Carlos, 16/12).
+ *
+ * Ordem: primeiro o que impede gravar (falta dado, diesel pendente, viagem não
+ * encontrada), depois as exceções que o operador pode liberar no painel
+ * (MOTIVOS_ARLA_LIBERAVEIS, em gravacao.ts). Assim, uma exceção liberável já
+ * passou por todas as checagens que impedem gravar.
  */
 export const decidirArlas = (arlas: Arla[]): VinculoArla[] =>
   arlas.map((arla) => {
@@ -243,10 +248,6 @@ export const decidirArlas = (arlas: Arla[]): VinculoArla[] =>
 
     if (arla.odometro === null) return decidir('excecao', 'sem_odometro');
     if (!arla.valor || arla.valor <= 0) return decidir('excecao', 'sem_valor');
-    if (arla.litros > LIMITE_LITROS_ARLA) {
-      return decidir('excecao', 'litros_acima');
-    }
-    if (arla.outrosArla > 0) return decidir('excecao', 'varios_arla');
     if (arla.dieselVinculado < arla.dieselMesmaParada) {
       return decidir('aguardando', 'diesel_pendente');
     }
@@ -255,6 +256,11 @@ export const decidirArlas = (arlas: Arla[]): VinculoArla[] =>
     }
     if (arla.origemViagem === 'aberta') {
       return decidir('excecao', 'sem_viagem_periodo');
+    }
+    // daqui para baixo, exceções que o operador pode liberar
+    if (arla.outrosArla > 0) return decidir('excecao', 'varios_arla');
+    if (arla.litros > LIMITE_LITROS_ARLA) {
+      return decidir('excecao', 'litros_acima');
     }
     if (arla.ultimoOdometro !== null && arla.odometro < arla.ultimoOdometro) {
       return decidir('excecao', 'odometro_menor');

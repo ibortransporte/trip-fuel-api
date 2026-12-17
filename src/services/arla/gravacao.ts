@@ -11,14 +11,35 @@ import {
   NUMDESPP_ARLA_INICIAL,
   QUERY_TIMEOUT_MS,
 } from '../vinculo/constants';
-import { VinculoArla } from './utils';
+import { MotivoArla, VinculoArla } from './utils';
 
 // ----------------------------------------------------------------------
 // Gravação do ARLA no legado, reproduzindo o "Lançar ARLA Em Viagem" (só uma
 // linha no `desppos`; capturas SRU3B20/000464 e SQV6E96/000467). Só grava o
-// que alguém liberou (trip_fuel.arla_liberado), só se a decisão desta
-// execução continua "vincular", e só com o dry run desligado.
+// que está liberado (trip_fuel.arla_liberado) e só com o dry run desligado:
+// - origem 'automatico' (o próprio bot, com bot_controle.automatico ligado)
+//   ou 'manual' (alguém no painel): só se a decisão continua "vincular";
+// - origem 'excecao' (alguém liberou uma exceção no painel): só se continua
+//   uma exceção liberável (MOTIVOS_ARLA_LIBERAVEIS) ou virou "vincular".
 // ----------------------------------------------------------------------
+
+/**
+ * Exceções de ARLA que alguém pode liberar no painel. Em decidirArlas elas vêm
+ * depois de tudo que impede gravar (dado faltando, diesel pendente, viagem não
+ * encontrada), então o ARLA já tem viagem, odômetro e valor.
+ */
+export const MOTIVOS_ARLA_LIBERAVEIS: MotivoArla[] = [
+  'varios_arla',
+  'litros_acima',
+  'odometro_menor',
+];
+
+const NOME_AUTOMATICO = 'Bot (automático)';
+
+type Liberacao = {
+  idAbaposto: number;
+  origem: 'manual' | 'automatico' | 'excecao';
+};
 
 /** A linha que a tela grava no `desppos` para um ARLA. */
 export type PlanoArla = {
@@ -225,16 +246,16 @@ export const gravarArla = async (plano: PlanoArla): Promise<void> => {
 
 // ----------------------------------------------------------------------
 
-const getLiberados = async (): Promise<number[]> => {
+const getLiberados = async (): Promise<Liberacao[]> => {
   try {
     const request = await getSqlServerRequest(QUERY_TIMEOUT_MS);
-    const result = await request.query<{ idAbaposto: number }>(`
-      SELECT id_abaposto AS idAbaposto
+    const result = await request.query<Liberacao>(`
+      SELECT id_abaposto AS idAbaposto, origem
       FROM INTEGRATION.${DB_SCHEMA}.arla_liberado
       WHERE status = 'liberado'
       ORDER BY liberado_em
     `);
-    return result.recordset.map((r) => r.idAbaposto);
+    return result.recordset;
   } catch (error) {
     throw new FluxuError({
       status: 500,
@@ -268,8 +289,79 @@ const mensagemDoErro = (error: unknown): string => {
   return error instanceof Error ? error.message : String(error);
 };
 
+/** Por que a decisão desta execução não deixa gravar o que foi liberado. */
+const motivoRecusa = (
+  liberacao: Liberacao,
+  vinculo: VinculoArla | undefined,
+): string | null => {
+  if (!vinculo) {
+    return 'O ARLA não está mais sem despesa (lançado) ou a placa não tem mais viagem aberta.';
+  }
+  if (vinculo.decisao === 'vincular') return null;
+  const mudou = `A decisão do bot mudou para "${vinculo.decisao}"${vinculo.motivo ? ` (${vinculo.motivo})` : ''}.`;
+  if (liberacao.origem !== 'excecao') return mudou;
+  if (
+    vinculo.decisao === 'excecao' &&
+    vinculo.motivo &&
+    MOTIVOS_ARLA_LIBERAVEIS.includes(vinculo.motivo)
+  ) {
+    return null;
+  }
+  return `${mudou} Essa exceção precisa ser resolvida na tela.`;
+};
+
 /**
- * Grava os ARLA liberados cujo vínculo desta execução continua "vincular".
+ * No modo automático, libera em nome do bot os ARLA com decisão "vincular".
+ * Uma liberação automática recusada volta a valer se a decisão voltou a ser
+ * vincular; as com erro ou feitas por alguém ficam como estão.
+ */
+export const liberarArlasAutomaticos = async (
+  vinculos: VinculoArla[],
+): Promise<number> => {
+  if (ENV.BOT_DRY_RUN) return 0;
+
+  const liberar = vinculos.filter((v) => v.decisao === 'vincular');
+  if (liberar.length === 0) return 0;
+
+  try {
+    let total = 0;
+    // 1 parameter per row, far below the 2100 limit of a request
+    for (let i = 0; i < liberar.length; i += 1000) {
+      const lote = liberar.slice(i, i + 1000);
+      const request = await getSqlServerRequest(QUERY_TIMEOUT_MS);
+      request.input('nome', mssql.NVarChar(200), NOME_AUTOMATICO);
+      const values = lote
+        .map((v, j) => {
+          request.input(`aba${j}`, mssql.Int, v.arla.idAbaposto);
+          return `(@aba${j})`;
+        })
+        .join(', ');
+      const result = await request.query(`
+        MERGE INTEGRATION.${DB_SCHEMA}.arla_liberado WITH (HOLDLOCK) AS target
+        USING (VALUES ${values}) AS src (id_abaposto)
+        ON target.id_abaposto = src.id_abaposto
+        WHEN MATCHED AND target.origem = 'automatico' AND target.status = 'recusado' THEN UPDATE SET
+          status = 'liberado',
+          erro = NULL,
+          processado_em = NULL,
+          liberado_em = GETDATE()
+        WHEN NOT MATCHED THEN INSERT (id_abaposto, user_name, origem)
+          VALUES (src.id_abaposto, @nome, 'automatico');
+      `);
+      total += result.rowsAffected[0] ?? 0;
+    }
+    return total;
+  } catch (error) {
+    throw new FluxuError({
+      status: 500,
+      message: '(liberarArlasAutomaticos) Could not release the ARLA.',
+      error,
+    });
+  }
+};
+
+/**
+ * Grava os ARLA liberados que a decisão desta execução ainda deixa gravar.
  * Um por viagem a cada execução: o número do próximo depende do anterior.
  */
 export const processarArlasLiberados = async (
@@ -291,26 +383,15 @@ export const processarArlasLiberados = async (
   const porAbastecimento = new Map(vinculos.map((v) => [v.arla.idAbaposto, v]));
   const viagensGravadas = new Set<number>();
 
-  for (const idAbaposto of liberados) {
+  for (const liberacao of liberados) {
+    const { idAbaposto } = liberacao;
     const vinculo = porAbastecimento.get(idAbaposto);
     if (vinculo && viagensGravadas.has(vinculo.arla.viagemId)) continue;
 
     try {
-      if (!vinculo) {
-        await marcarLiberacao(
-          idAbaposto,
-          'recusado',
-          'O ARLA não está mais sem despesa (lançado) ou a placa não tem mais viagem aberta.',
-        );
-        contagem.recusados++;
-        continue;
-      }
-      if (vinculo.decisao !== 'vincular') {
-        await marcarLiberacao(
-          idAbaposto,
-          'recusado',
-          `A decisão do bot mudou para "${vinculo.decisao}"${vinculo.motivo ? ` (${vinculo.motivo})` : ''}.`,
-        );
+      const recusa = motivoRecusa(liberacao, vinculo);
+      if (recusa || !vinculo) {
+        await marcarLiberacao(idAbaposto, 'recusado', recusa ?? '');
         contagem.recusados++;
         continue;
       }
@@ -333,7 +414,7 @@ export const processarArlasLiberados = async (
       viagensGravadas.add(vinculo.arla.viagemId);
       contagem.gravados++;
       console.info(
-        `[Fluxu] (${fnName}) Gravado o ARLA ${idAbaposto} na viagem ${vinculo.arla.placa}/${vinculo.arla.numviag} (despesa ${resultado.plano.desppos.numdespp})`,
+        `[Fluxu] (${fnName}) Gravado o ARLA ${idAbaposto} na viagem ${vinculo.arla.placa}/${vinculo.arla.numviag} (despesa ${resultado.plano.desppos.numdespp}, ${liberacao.origem})`,
       );
     } catch (error) {
       console.error(`[Fluxu] (${fnName}) ARLA ${idAbaposto}: `, error);

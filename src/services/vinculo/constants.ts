@@ -9,12 +9,15 @@ export const TOLERANCIA_KM = 40;
 
 /**
  * Diferença de litros a partir da qual a operação exige justificativa. A tela
- * não bloqueia; o bot não justifica, então acima disso vira exceção.
+ * não bloqueia; o bot não justifica sozinho, então acima disso vira exceção, e
+ * o operador libera digitando a justificativa no painel.
  *
  * A tela compara a diferença arredondada: com |dif| >= 29,5 L grava
  * `PendenciaConfirmada = 0` (justificativa pendente). Verificado em 60 dias de
  * vínculos (23/11/2026): de 29,0 a 29,5 L, 50 com 1 e 2 com 0; de 29,5 a
- * 30 L, 3 com 1 e 42 com 0.
+ * 30 L, 3 com 1 e 42 com 0. Em 30 dias até 16/12/2026, dos 1.343 vínculos
+ * acima disso 1.261 ficaram com 0 e só 29 têm texto em
+ * `ViagemAbastecimentos.Justificativa` (ex.: "LAVOU O TANQUE").
  */
 export const TOLERANCIA_LITROS = 30;
 
@@ -47,14 +50,6 @@ export const NUMDESPP_ARLA_INICIAL = 51;
  * guarda a capacidade do tanque de ARLA.
  */
 export const LIMITE_LITROS_ARLA = 100;
-
-/**
- * `ViagemAbastecDetalhes.PendenciaConfirmada` da linha do abastecimento: 1
- * quando a diferença de litros está dentro da tolerância (ver
- * TOLERANCIA_LITROS), 0 quando a tela pede justificativa. O bot só vincula
- * dentro da tolerância, então grava sempre 1.
- */
-export const PENDENCIA_CONFIRMADA = true;
 
 /** As leituras cruzam FROTA e GEOPROCESSAMENTO; o padrão do pool (30s) não cobre. */
 export const QUERY_TIMEOUT_MS = 5 * 60_000;

@@ -8,15 +8,15 @@ import {
 import { DB_SCHEMA } from '../common';
 import {
   CITEMPOS_DIESEL,
-  PENDENCIA_CONFIRMADA,
   QUERY_TIMEOUT_MS,
+  TOLERANCIA_LITROS,
 } from './constants';
 
 // ----------------------------------------------------------------------
 // Gravação do vínculo no legado, reproduzindo o que a tela grava (capturas
-// em docs/mapeamento-vinculo-abastecimento.md). Só grava o que alguém liberou
-// no painel (trip_fuel.vinculo_liberado; ver liberacao.ts) e só com o dry run
-// desligado. A simulação (scripts/simularGravacao.ts) compara o plano com o
+// em docs/mapeamento-vinculo-abastecimento.md). Só grava o que está liberado
+// em trip_fuel.vinculo_liberado (pelo próprio bot no modo automático, ou por
+// alguém no painel; ver liberacao.ts) e só com o dry run desligado. A simulação (scripts/simularGravacao.ts) compara o plano com o
 // que o operador gravou.
 // ----------------------------------------------------------------------
 
@@ -29,6 +29,8 @@ export type ContextoGravacao = {
   litrosPrevisto: number | null;
   kmPrevisto: number | null;
   odometroPrevisto: number | null;
+  /** `ViagemAbastecimentos.Justificativa` antes do vínculo (o desfazer devolve) */
+  justificativaAnterior: string | null;
   placa: string;
   numviag: string;
   /** início da viagem no FROTA (`viagem.dtsmj1`), o que a tela grava em `desppos.dataviag` */
@@ -55,6 +57,9 @@ export type PlanoGravacao = {
   idAbaposto: number;
   /** quanto o odômetro dos próximos previstos da viagem é deslocado */
   difKm: number;
+  /** vai para `ViagemAbastecimentos.Justificativa`; null não mexe no campo */
+  justificativa: string | null;
+  justificativaAnterior: string | null;
   detalhe: {
     ViagemAbastecimentoId: number;
     LitroAbastec: number;
@@ -142,6 +147,7 @@ export const getContextoGravacao = async (
           va.CalcLitroPrevisto           AS litrosPrevisto,
           va.PrevKmUltimoAbastecimento   AS kmPrevisto,
           va.OdometroPrevisto            AS odometroPrevisto,
+          va.Justificativa               AS justificativaAnterior,
           RTRIM(v.placa)                 AS placa,
           v.numviag                      AS numviag,
           v.dtsmj1                       AS dataViagem,
@@ -207,12 +213,16 @@ export const getContextoGravacao = async (
  * - odômetro do abastecimento em `veloc`/`velopos`;
  * - `vldespp` = litros × preço do posto (`itempos`) na data do abastecimento,
  *   como os jobs CalculaPrecoAbastecimentosDesppos e ValorPosto_... recalculam;
- * - sem linha de telemetria (`diftelemetria` = 0), como em 69% dos vínculos.
+ * - sem linha de telemetria (`diftelemetria` = 0), como em 69% dos vínculos;
+ * - `PendenciaConfirmada` = 0 quando a diferença de litros arredondada passa
+ *   da tolerância (TOLERANCIA_LITROS), como a tela; a justificativa digitada
+ *   no painel vai para `ViagemAbastecimentos.Justificativa`.
  * Campos que a tela preenche em parte dos casos (`kmgasto1`, `media1`,
  * `kmpos`) ficam vazios, como na LTW8D26 e na TKQ1A38.
  */
 export const montarPlano = (
   c: ContextoGravacao,
+  justificativa: string | null = null,
 ): { plano: PlanoGravacao } | { erro: string } => {
   if (c.sequencia === null) return { erro: 'previsto sem sequência' };
   if (c.odometroPrevisto === null) return { erro: 'previsto sem odômetro' };
@@ -226,6 +236,9 @@ export const montarPlano = (
   );
   const posto = (c.nomePosto ?? '').slice(0, 10);
   const vldespp = c.litros * c.preco;
+  const dentroLitros =
+    c.litrosPrevisto === null ||
+    Math.round(Math.abs(c.litros - c.litrosPrevisto)) < TOLERANCIA_LITROS;
 
   return {
     plano: {
@@ -234,6 +247,8 @@ export const montarPlano = (
       sequencia: c.sequencia,
       idAbaposto: c.idAbaposto,
       difKm: c.odometro - c.odometroPrevisto,
+      justificativa: justificativa?.trim() || null,
+      justificativaAnterior: c.justificativaAnterior,
       detalhe: {
         ViagemAbastecimentoId: c.viagemAbastecimentoId,
         LitroAbastec: c.litros,
@@ -242,7 +257,7 @@ export const montarPlano = (
         AbastecId: c.idAbaposto,
         Odometro: c.odometro,
         TipoCombustivel: Number(CITEMPOS_DIESEL),
-        PendenciaConfirmada: PENDENCIA_CONFIRMADA,
+        PendenciaConfirmada: dentroLitros,
         VistoOperacional: false,
         VistoSupervisor: false,
         DivergenciaConsumoTotal: false,
@@ -333,6 +348,7 @@ export const gravarVinculo = async (plano: PlanoGravacao): Promise<number> => {
     request.input('numviag', mssql.VarChar(6), a.numviag);
     request.input('numaba', mssql.VarChar(2), a.numaba);
     request.input('numdespp', mssql.VarChar(2), p.numdespp);
+    request.input('just', mssql.VarChar(8000), plano.justificativa);
 
     // valores do plano (a conferência do passo 1 também usa)
     request.input('d_litros', mssql.Float, d.LitroAbastec);
@@ -407,7 +423,8 @@ export const gravarVinculo = async (plano: PlanoGravacao): Promise<number> => {
 
     const gravado = await request.query<{ detalheId: number }>(`
       UPDATE GEOPROCESSAMENTO.dbo.ViagemAbastecimentos
-      SET AbastecStatusCodigo = 1, AbastecStatusDescricao = 'ASSOCIADO'
+      SET AbastecStatusCodigo = 1, AbastecStatusDescricao = 'ASSOCIADO',
+          Justificativa = ISNULL(@just, Justificativa)
       WHERE ViagemAbastecimentoId = @va;
 
       DECLARE @detalhe TABLE (id INT);

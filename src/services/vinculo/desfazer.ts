@@ -214,6 +214,17 @@ export const desfazerLancamento = async (id: number): Promise<void> => {
     const request = new mssql.Request(transaction);
     const sql = sqlConferencia(request, lancamento, true);
     request.input('difKm', mssql.Int, lancamento.plano.difKm);
+    // a justificativa que o bot gravou (planos antigos não têm): volta a de antes
+    request.input(
+      'justGravada',
+      mssql.VarChar(8000),
+      lancamento.plano.justificativa ?? null,
+    );
+    request.input(
+      'justAnterior',
+      mssql.VarChar(8000),
+      lancamento.plano.justificativaAnterior ?? null,
+    );
     const novos = lancamento.recriados.map((_, i) => `@novo${i}`);
 
     await request.query(`
@@ -239,7 +250,8 @@ export const desfazerLancamento = async (id: number): Promise<void> => {
       IF @@ROWCOUNT <> 1 RAISERROR('ViagemAbastecDetalhes: esperada 1 linha', 16, 1);
 
       UPDATE GEOPROCESSAMENTO.dbo.ViagemAbastecimentos
-      SET AbastecStatusCodigo = 0, AbastecStatusDescricao = 'PENDENTE'
+      SET AbastecStatusCodigo = 0, AbastecStatusDescricao = 'PENDENTE',
+          Justificativa = CASE WHEN @justGravada IS NULL THEN Justificativa ELSE @justAnterior END
       WHERE ViagemAbastecimentoId = @va;
 
       UPDATE GEOPROCESSAMENTO.dbo.ViagemAbastecimentos

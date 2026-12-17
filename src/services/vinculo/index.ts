@@ -1,7 +1,7 @@
 import { ENV } from '../../env';
-import { isJobAtivo, saveSyncJobs } from '../common';
+import { isAutomatico, isJobAtivo, saveSyncJobs } from '../common';
 import { conferirGravados } from './conferencia';
-import { processarLiberados } from './liberacao';
+import { liberarAutomaticos, processarLiberados } from './liberacao';
 import {
   decidirVinculos,
   getPrevistos,
@@ -19,9 +19,10 @@ let ativo = true;
  * viagens abertas, casa com os abastecimentos realizados e grava a decisão em
  * INTEGRATION.trip_fuel.vinculo.
  *
- * No legado (FROTA / GEOPROCESSAMENTO) só grava os vínculos que alguém
- * liberou no painel e que ainda batem com a decisão (liberacao.ts), e só com
- * BOT_DRY_RUN=false.
+ * No legado (FROTA / GEOPROCESSAMENTO) só grava os vínculos liberados que
+ * ainda batem com a decisão (liberacao.ts), e só com BOT_DRY_RUN=false. Com
+ * o modo automático ligado (bot_controle.automatico), o próprio bot libera as
+ * decisões "vincular"; as exceções só alguém libera, no painel.
  */
 export const syncVinculoAbastecimento = async (): Promise<void> => {
   const fnName = 'syncVinculoAbastecimento';
@@ -58,6 +59,9 @@ export const syncVinculoAbastecimento = async (): Promise<void> => {
     const realizados = await getRealizados(previstos);
     const vinculos = decidirVinculos(previstos, realizados);
     await saveVinculos(vinculos, ENV.BOT_DRY_RUN);
+    const automaticos = (await isAutomatico('vinculo-abastecimento'))
+      ? await liberarAutomaticos(vinculos)
+      : 0;
     const liberados = await processarLiberados(vinculos);
     const alertas = await conferirGravados();
 
@@ -67,7 +71,7 @@ export const syncVinculoAbastecimento = async (): Promise<void> => {
       `[Fluxu] (${fnName}) Finalizado. ${previstos.length} previstos, ` +
         `${realizados.length} abastecimentos livres: ` +
         `${total('vincular')} vincular, ${total('excecao')} exceção, ` +
-        `${total('aguardando')} aguardando; liberados: ` +
+        `${total('aguardando')} aguardando; ${automaticos} liberados pelo bot; liberados: ` +
         `${liberados.gravados} gravados, ${liberados.recusados} recusados, ` +
         `${liberados.erros} com erro; ${alertas} gravados com alerta ` +
         `(${Math.round((Date.now() - jobStartedAt.getTime()) / 1000)}s)`,

@@ -35,6 +35,30 @@ export const isJobAtivo = async (job: SyncJobType): Promise<boolean> => {
   }
 };
 
+/**
+ * Whether the job writes its own "vincular" decisions, with no one releasing
+ * them (trip_fuel.bot_controle.automatico; sql/automatico.sql). Without the
+ * row it does not: only what was released in the panel is written.
+ */
+export const isAutomatico = async (job: SyncJobType): Promise<boolean> => {
+  try {
+    const client = await getSqlServerClient();
+    const request = client.request();
+    request.input('job', mssql.VarChar(64), job);
+
+    const result = await request.query<{ automatico: boolean }>(`
+      SELECT automatico FROM INTEGRATION.${DB_SCHEMA}.bot_controle WHERE job = @job
+    `);
+    return result.recordset[0]?.automatico ?? false;
+  } catch (error) {
+    throw new FluxuError({
+      status: 500,
+      message: '(isAutomatico) Could not read the automatic switch.',
+      error,
+    });
+  }
+};
+
 /** Records how each execution went. Old rows (> 60 days) are cleaned up. */
 export const saveSyncJobs = async (
   jobs: {
