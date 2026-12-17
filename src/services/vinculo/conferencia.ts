@@ -104,7 +104,7 @@ const textoAlerta = (c: Contagem): string | null => {
     problemas.push('o previsto não está mais associado (apagado ou alterado)');
   }
   if (problemas.length === 0) return null;
-  return `${PREFIXO} ${problemas.join('; ')}. Conferir na tela e no Protheus.`;
+  return `${PREFIXO} ${problemas.join('; ')}. Conferir no sistema de viagens e no Protheus.`;
 };
 
 /**

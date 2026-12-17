@@ -112,7 +112,7 @@ const motivoRecusa = (
   if (liberacao.origem !== 'excecao') {
     if (vinculo.decisao !== 'vincular') return mudou;
     if (vinculo.realizado?.idAbaposto !== liberacao.idAbaposto) {
-      return `O bot agora escolhe outro abastecimento (${vinculo.realizado?.idAbaposto ?? '-'}), não o liberado (${liberacao.idAbaposto}).`;
+      return `O bot agora escolhe outro abastecimento (${vinculo.realizado?.idAbaposto ?? '-'}), não o autorizado (${liberacao.idAbaposto}).`;
     }
     return null;
   }
@@ -124,14 +124,14 @@ const motivoRecusa = (
     vinculo.decisao === 'excecao' &&
     (!vinculo.motivo || !MOTIVOS_LIBERAVEIS.includes(vinculo.motivo))
   ) {
-    return `${mudou} Essa exceção precisa ser resolvida na tela.`;
+    return `${mudou} Essa exceção precisa ser ajustada no sistema de viagens.`;
   }
   const permitidos = [
     vinculo.realizado?.idAbaposto,
     ...getOpcoes(vinculo).map((a) => a.id),
   ];
   if (!permitidos.includes(liberacao.idAbaposto)) {
-    return `O abastecimento liberado (${liberacao.idAbaposto}) não é mais o indicado pelo bot (${vinculo.realizado?.idAbaposto ?? '-'}).`;
+    return `O abastecimento autorizado (${liberacao.idAbaposto}) não é mais o indicado pelo bot (${vinculo.realizado?.idAbaposto ?? '-'}).`;
   }
   return null;
 };
@@ -271,7 +271,7 @@ export const processarLiberados = async (
         await marcarLiberacao(
           liberacao.viagemAbastecimentoId,
           'recusado',
-          `A diferença de litros passa de ${TOLERANCIA_LITROS} L e a liberação não tem justificativa.`,
+          `A diferença de litros passa de ${TOLERANCIA_LITROS} L e a autorização não tem justificativa.`,
         );
         contagem.recusados++;
         continue;

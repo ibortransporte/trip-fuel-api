@@ -385,7 +385,7 @@ export const gravarVinculo = async (plano: PlanoGravacao): Promise<number> => {
         SELECT 1 FROM INTEGRATION.${DB_SCHEMA}.vinculo_liberado WITH (UPDLOCK, HOLDLOCK)
         WHERE viagem_abastecimento_id = @va AND id_abaposto = @aba AND status = 'liberado'
       )
-        RAISERROR('liberação cancelada ou para outro abastecimento', 16, 1);
+        RAISERROR('autorização cancelada ou para outro abastecimento', 16, 1);
       IF NOT EXISTS (
         SELECT 1 FROM GEOPROCESSAMENTO.dbo.ViagemAbastecimentos WITH (UPDLOCK, HOLDLOCK)
         WHERE ViagemAbastecimentoId = @va AND ViagemId = @viagem AND AbastecStatusCodigo = 0 AND Ativo = 1

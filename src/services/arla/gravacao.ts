@@ -197,7 +197,7 @@ export const gravarArla = async (plano: PlanoArla): Promise<void> => {
         SELECT 1 FROM INTEGRATION.${DB_SCHEMA}.arla_liberado WITH (UPDLOCK, HOLDLOCK)
         WHERE id_abaposto = @aba AND status = 'liberado'
       )
-        RAISERROR('liberação cancelada', 16, 1);
+        RAISERROR('autorização cancelada', 16, 1);
       IF NOT EXISTS (
         SELECT 1 FROM FROTA.dbo.viagem WITH (UPDLOCK, HOLDLOCK)
         WHERE viagemId = @viagem AND placa = @placa AND numviag = @numviag
@@ -307,7 +307,7 @@ const motivoRecusa = (
   ) {
     return null;
   }
-  return `${mudou} Essa exceção precisa ser resolvida na tela.`;
+  return `${mudou} Essa exceção precisa ser ajustada no sistema de viagens.`;
 };
 
 /**
