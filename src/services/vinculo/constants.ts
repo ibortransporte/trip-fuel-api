@@ -43,13 +43,5 @@ export const CITEMPOS_ARLA = '22';
  */
 export const NUMDESPP_ARLA_INICIAL = 51;
 
-/**
- * ARLA acima disto vai para o operador conferir (decisão de 16/12/2026). No
- * histórico desde 01/06/2026, 95% tem até 64 L e 2,1% passa de 100 L (vários
- * de ~520-550 L, que não cabem num tanque de ARLA). O cadastro (`auto`) não
- * guarda a capacidade do tanque de ARLA.
- */
-export const LIMITE_LITROS_ARLA = 100;
-
 /** As leituras cruzam FROTA e GEOPROCESSAMENTO; o padrão do pool (30s) não cobre. */
 export const QUERY_TIMEOUT_MS = 5 * 60_000;

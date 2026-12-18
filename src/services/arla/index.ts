@@ -15,8 +15,8 @@ let ativo = true;
  * No legado (FROTA.desppos) só grava os ARLA liberados
  * (trip_fuel.arla_liberado) que a decisão ainda deixa gravar, e só com
  * BOT_DRY_RUN=false. Com o modo automático ligado (bot_controle.automatico),
- * o próprio bot libera as decisões "vincular"; as exceções só alguém libera,
- * no painel.
+ * o próprio bot libera as decisões "vincular"; as exceções (falta dado ou
+ * viagem) se ajustam no sistema de viagens.
  */
 export const syncVinculoArla = async (): Promise<void> => {
   const fnName = 'syncVinculoArla';

@@ -11,28 +11,17 @@ import {
   NUMDESPP_ARLA_INICIAL,
   QUERY_TIMEOUT_MS,
 } from '../vinculo/constants';
-import { MotivoArla, VinculoArla } from './utils';
+import { VinculoArla } from './utils';
 
 // ----------------------------------------------------------------------
 // Gravação do ARLA no legado, reproduzindo o "Lançar ARLA Em Viagem" (só uma
 // linha no `desppos`; capturas SRU3B20/000464 e SQV6E96/000467). Só grava o
 // que está liberado (trip_fuel.arla_liberado) e só com o dry run desligado:
-// - origem 'automatico' (o próprio bot, com bot_controle.automatico ligado)
-//   ou 'manual' (alguém no painel): só se a decisão continua "vincular";
-// - origem 'excecao' (alguém liberou uma exceção no painel): só se continua
-//   uma exceção liberável (MOTIVOS_ARLA_LIBERAVEIS) ou virou "vincular".
+// só se a decisão continua "vincular", seja qual for a origem ('automatico':
+// o próprio bot, com bot_controle.automatico ligado; 'manual' ou 'excecao':
+// alguém no painel). ARLA não tem mais exceção liberável (PO, 17/12): as
+// liberações 'excecao' antigas só gravam se a decisão virou "vincular".
 // ----------------------------------------------------------------------
-
-/**
- * Exceções de ARLA que alguém pode liberar no painel. Em decidirArlas elas vêm
- * depois de tudo que impede gravar (dado faltando, diesel pendente, viagem não
- * encontrada), então o ARLA já tem viagem, odômetro e valor.
- */
-export const MOTIVOS_ARLA_LIBERAVEIS: MotivoArla[] = [
-  'varios_arla',
-  'litros_acima',
-  'odometro_menor',
-];
 
 const NOME_AUTOMATICO = 'Bot (automático)';
 
@@ -290,23 +279,13 @@ const mensagemDoErro = (error: unknown): string => {
 };
 
 /** Por que a decisão desta execução não deixa gravar o que foi liberado. */
-const motivoRecusa = (
-  liberacao: Liberacao,
-  vinculo: VinculoArla | undefined,
-): string | null => {
+const motivoRecusa = (vinculo: VinculoArla | undefined): string | null => {
   if (!vinculo) {
     return 'O ARLA não está mais sem despesa (lançado) ou a placa não tem mais viagem aberta.';
   }
   if (vinculo.decisao === 'vincular') return null;
   const mudou = `A decisão do bot mudou para "${vinculo.decisao}"${vinculo.motivo ? ` (${vinculo.motivo})` : ''}.`;
-  if (liberacao.origem !== 'excecao') return mudou;
-  if (
-    vinculo.decisao === 'excecao' &&
-    vinculo.motivo &&
-    MOTIVOS_ARLA_LIBERAVEIS.includes(vinculo.motivo)
-  ) {
-    return null;
-  }
+  if (vinculo.decisao !== 'excecao') return mudou;
   return `${mudou} Essa exceção precisa ser ajustada no sistema de viagens.`;
 };
 
@@ -389,7 +368,7 @@ export const processarArlasLiberados = async (
     if (vinculo && viagensGravadas.has(vinculo.arla.viagemId)) continue;
 
     try {
-      const recusa = motivoRecusa(liberacao, vinculo);
+      const recusa = motivoRecusa(vinculo);
       if (recusa || !vinculo) {
         await marcarLiberacao(idAbaposto, 'recusado', recusa ?? '');
         contagem.recusados++;

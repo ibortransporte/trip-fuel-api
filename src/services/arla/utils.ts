@@ -10,7 +10,6 @@ import {
   CITEMPOS_DIESEL,
   DIAS_ANTES_INICIO,
   JANELA_MAX_DIAS,
-  LIMITE_LITROS_ARLA,
   QUERY_TIMEOUT_MS,
 } from '../vinculo/constants';
 
@@ -18,12 +17,14 @@ import {
 // ARLA lançado em viagem ("Lançar ARLA Em Viagem"). Não tem previsto: a tela
 // grava só uma linha no `desppos` (capturas SRU3B20/000464 e SQV6E96/000467,
 // 26/11/2026, em docs/mapeamento-vinculo-abastecimento.md). Sem trava na
-// tela; a regra do Carlos para o bot é odômetro crescente e sem valor absurdo.
-// Viagem (reunião de 26/11, confirmada por ele em 16/12): a do diesel da mesma
+// tela.
+// Viagem (reunião de 26/11, confirmada pelo Carlos em 16/12): a do diesel da mesma
 // parada (mesmo odômetro); sem diesel na parada, a última viagem que começou
 // antes do abastecimento, mesmo já encerrada (entre duas viagens, vai para a
 // anterior; Carlos, 16/12). No histórico, ARLA numa viagem diferente da do diesel da
-// parada é erro de lançamento (Carlos, 16/12).
+// parada é erro de lançamento (Carlos, 16/12). Fora isso não há regra: o PO
+// (17/12) pediu só para lançar na viagem certa, sem conferir litros, odômetro
+// ou ARLA repetido.
 // ----------------------------------------------------------------------
 
 /** De onde veio a viagem do ARLA. */
@@ -52,8 +53,6 @@ export type Arla = {
   dieselMesmaParada: number;
   /** quantos desses já têm despesa */
   dieselVinculado: number;
-  /** outros ARLA sem despesa da placa com o mesmo odômetro */
-  outrosArla: number;
   /** diesel já vinculado desde o ARLA anterior da placa (base do percentual) */
   litrosDiesel: number | null;
 };
@@ -63,12 +62,9 @@ export type DecisaoArla = 'vincular' | 'excecao' | 'aguardando';
 export type MotivoArla =
   | 'sem_odometro'
   | 'sem_valor'
-  | 'litros_acima'
   | 'diesel_pendente'
   | 'sem_viagem_diesel'
-  | 'sem_viagem_periodo'
-  | 'odometro_menor'
-  | 'varios_arla';
+  | 'sem_viagem_periodo';
 
 export type VinculoArla = {
   arla: Arla;
@@ -126,7 +122,6 @@ export const getArlas = async (): Promise<Arla[]> => {
         ultimo.odometro        AS ultimoOdometro,
         parada.total           AS dieselMesmaParada,
         parada.vinculado       AS dieselVinculado,
-        outros.total           AS outrosArla,
         base.litros            AS litrosDiesel
       FROM abertas t
       JOIN FROTA.dbo.AbaPosto a ON a.placa = t.placa
@@ -154,14 +149,6 @@ export const getArlas = async (): Promise<Arla[]> => {
             AND d.dataHora >= DATEADD(DAY, -@janelaMax, a.dataHora)
         ) s
       ) parada
-      OUTER APPLY (
-        SELECT COUNT(*) AS total
-        FROM FROTA.dbo.AbaPosto o
-        WHERE o.placa = a.placa AND o.citempos = @arla AND o.odometro = a.odometro
-          AND o.id_abaposto <> a.id_abaposto
-          AND o.dataHora >= DATEADD(DAY, -@janelaMax, a.dataHora)
-          AND NOT EXISTS (SELECT 1 FROM FROTA.dbo.desppos x WHERE x.placa = o.placa AND x.id_abaposto = o.id_abaposto)
-      ) outros
       OUTER APPLY (
         SELECT MAX(p.dataHora) AS dataHora
         FROM FROTA.dbo.AbaPosto p
@@ -229,10 +216,8 @@ const getPercentual = (a: Arla): number | null =>
  * antes do abastecimento.
  * Viagem encerrada também recebe: a tela não trava (Carlos, 16/12).
  *
- * Ordem: primeiro o que impede gravar (falta dado, diesel pendente, viagem não
- * encontrada), depois as exceções que o operador pode liberar no painel
- * (MOTIVOS_ARLA_LIBERAVEIS, em gravacao.ts). Assim, uma exceção liberável já
- * passou por todas as checagens que impedem gravar.
+ * Só vai para exceção o que impede gravar (falta odômetro ou valor, viagem não
+ * encontrada); isso se ajusta no sistema de viagens, não se libera no painel.
  */
 export const decidirArlas = (arlas: Arla[]): VinculoArla[] =>
   arlas.map((arla) => {
@@ -256,14 +241,6 @@ export const decidirArlas = (arlas: Arla[]): VinculoArla[] =>
     }
     if (arla.origemViagem === 'aberta') {
       return decidir('excecao', 'sem_viagem_periodo');
-    }
-    // daqui para baixo, exceções que o operador pode liberar
-    if (arla.outrosArla > 0) return decidir('excecao', 'varios_arla');
-    if (arla.litros > LIMITE_LITROS_ARLA) {
-      return decidir('excecao', 'litros_acima');
-    }
-    if (arla.ultimoOdometro !== null && arla.odometro < arla.ultimoOdometro) {
-      return decidir('excecao', 'odometro_menor');
     }
     return decidir('vincular', null);
   });
